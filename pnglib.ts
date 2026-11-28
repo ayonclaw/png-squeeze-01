@@ -335,3 +335,61 @@ export function assemble(form: Form, w: number, h: number, z: Uint8Array): Buffe
   return build(form, w, h, z);
 }
 export { filterStream, zlibStream, FILTER_MODES };
+
+/** Per-row filter choice by real cost: each candidate row compressed after the 16 KiB written before it. */
+export function filterStreamBrute(f: Form, w: number, h: number, level = 4, prefix = 16384): Uint8Array {
+  const bpp = f.bpp;
+  const stride = w * bpp;
+  const data = f.data;
+  const out = new Uint8Array(h * (stride + 1));
+  const buf = Buffer.alloc(prefix + stride + 1);
+  const cand = Buffer.alloc(stride + 1);
+  let written = 0;
+  for (let y = 0; y < h; y++) {
+    const o = y * stride;
+    const po = o - stride;
+    const start = Math.max(0, written - prefix);
+    const plen = written - start;
+    buf.set(out.subarray(start, written), 0);
+    let bestK = 0;
+    let bestS = Infinity;
+    for (let k = 0; k < 5; k++) {
+      cand[0] = k;
+      for (let x = 0; x < stride; x++) {
+        const cur = data[o + x];
+        const a = x >= bpp ? data[o + x - bpp] : 0;
+        const b = y ? data[po + x] : 0;
+        const c = y && x >= bpp ? data[po + x - bpp] : 0;
+        let v: number;
+        if (k === 0) v = cur;
+        else if (k === 1) v = cur - a;
+        else if (k === 2) v = cur - b;
+        else if (k === 3) v = cur - ((a + b) >> 1);
+        else v = cur - paeth(a, b, c);
+        cand[x + 1] = v & 255;
+      }
+      buf.set(cand, plen);
+      const z = zlibStream(buf.subarray(0, plen + stride + 1) as unknown as Uint8Array, 0, level);
+      if (z.length < bestS) {
+        bestS = z.length;
+        bestK = k;
+      }
+    }
+    out[y * (stride + 1)] = bestK;
+    for (let x = 0; x < stride; x++) {
+      const cur = data[o + x];
+      const a = x >= bpp ? data[o + x - bpp] : 0;
+      const b = y ? data[po + x] : 0;
+      const c = y && x >= bpp ? data[po + x - bpp] : 0;
+      let v: number;
+      if (bestK === 0) v = cur;
+      else if (bestK === 1) v = cur - a;
+      else if (bestK === 2) v = cur - b;
+      else if (bestK === 3) v = cur - ((a + b) >> 1);
+      else v = cur - paeth(a, b, c);
+      out[y * (stride + 1) + 1 + x] = v & 255;
+    }
+    written += stride + 1;
+  }
+  return out;
+}
