@@ -14,16 +14,16 @@ function encode(image: Parameters<typeof formsOf>[0]) {
   const { w, h } = image;
   const forms = formsOf(image);
 
-  // Cheap screen at level 6 over every (form, mode) pair that can plausibly win.
+  // Cheap screen at level 4 over every (form, mode) pair that can plausibly win.
   const screened: { form: (typeof forms)[number]; mode: number; size: number }[] = [];
   for (const form of forms) {
     // A palette or grey writing of the same image is never beaten by the wide ones: skip those.
     if (form.ct === 6 && forms.some((f) => f.ct === 3 && f.bpp === 1)) continue;
     if (form.ct === 6 && forms.some((f) => f.ct === 0)) continue;
-    const modes = form.bpp <= 2 ? [0, 2, 4, 6] : [0, 2, 4, 5];
+    const modes = form.bpp <= 2 ? [0, 2, 4, 6] : [0, 2, 4];
     for (const mode of modes) {
       const raw = filterStream(form, w, h, mode);
-      const z = zlibStream(raw, constants.Z_DEFAULT_STRATEGY, 6);
+      const z = zlibStream(raw, constants.Z_DEFAULT_STRATEGY, 4);
       screened.push({ form, mode, size: assemble(form, w, h, z).length });
     }
   }
@@ -40,7 +40,8 @@ function encode(image: Parameters<typeof formsOf>[0]) {
     seen.add(key);
     n++;
     const raw = filterStream(c.form, w, h, c.mode);
-    for (const strategy of [constants.Z_DEFAULT_STRATEGY, constants.Z_FILTERED]) {
+    const strategies = n === 1 ? [constants.Z_DEFAULT_STRATEGY, constants.Z_FILTERED] : [constants.Z_DEFAULT_STRATEGY];
+    for (const strategy of strategies) {
       best.push({
         png: assemble(c.form, w, h, zlibStream(raw, strategy, 9)),
         name: `${c.form.ct === 3 ? 'palette' : 'ct' + c.form.ct}/${MODE_NAMES[c.mode]}`,
